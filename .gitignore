@@ -1,0 +1,14 @@
+# Compiled object files and binaries
+commit.sh
+*.o
+*.bin
+*.elf
+*.sys
+
+# Disk and ISO images
+*.iso
+*.img
+
+# Build directories
+build/
+out/
