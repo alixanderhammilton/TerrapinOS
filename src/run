@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -e
+
+ISO_OUT="../build/TerrapinOS.iso"
+
+if [ ! -f "$ISO_OUT" ]; then
+    echo "ISO not found at $ISO_OUT. Run ./compile first."
+    exit 1
+fi
+
+case "$1" in
+    -bios|"")
+        qemu-system-x86_64 -cdrom "$ISO_OUT" -m 2G
+        ;;
+    -uefi)
+        # Auto-detect common OVMF paths across Linux distros
+        OVMF_PATH=""
+        for path in \
+            "/usr/share/OVMF/OVMF.fd" \
+            "/usr/share/ovmf/OVMF.fd" \
+            "/usr/share/edk2/x64/OVMF.fd" \
+            "/usr/share/edk2/ovmf/OVMF_CODE.fd" \
+            "/usr/share/OVMF/OVMF_CODE.fd"; do
+            if [ -f "$path" ]; then
+                OVMF_PATH="$path"
+                break
+            fi
+        done
+
+        if [ -z "$OVMF_PATH" ]; then
+            echo "Error: OVMF firmware not found. Please install the 'ovmf' or 'edk2-ovmf' package."
+            exit 1
+        fi
+
+        qemu-system-x86_64 -bios "$OVMF_PATH" -cdrom "$ISO_OUT" -m 2G
+        ;;
+    *)
+        echo "Usage: $0 [-bios | -uefi]"
+        exit 1
+        ;;
+esac

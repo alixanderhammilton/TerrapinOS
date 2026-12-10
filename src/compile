@@ -1,0 +1,98 @@
+
+#!/usr/bin/env bash
+set -e
+
+LIMINE_SRC="external/limine"
+BUILD_DIR="../build"
+BOOT_DIR="$BUILD_DIR/bootloader"
+ISO_ROOT="$BUILD_DIR/iso_root"
+ISO_OUT="$BUILD_DIR/TerrapinOS.iso"
+
+# Create build directories
+mkdir -p "$BUILD_DIR"
+
+# 1. Compile the Limine host utility and stage bootloader files
+
+make -C "$LIMINE_SRC"
+
+mkdir -p "$BOOT_DIR"
+
+cp "$LIMINE_SRC/limine" \
+   "$LIMINE_SRC/limine-bios.sys" \
+   "$LIMINE_SRC/limine-bios-cd.bin" \
+   "$LIMINE_SRC/limine-uefi-cd.bin" \
+   "$LIMINE_SRC/BOOTX64.EFI" \
+   "$BOOT_DIR/"
+
+# 2. Generate the BIOS error bitmap header
+
+python3 kernel/pngconvert.py \
+    kernel/TPNERR.png \
+    kernel/tpnerr_bitmap.h
+
+# 3. Compile the normal C kernel
+
+gcc -g -O2 -pipe -Wall -Wextra -std=gnu11 \
+    -ffreestanding -fno-stack-protector -fno-stack-check \
+    -fno-lto -fno-PIC -mno-red-zone \
+    -mcmodel=kernel -m64 -march=x86-64 \
+    -c kernel/main.c -o "$BUILD_DIR/main.o"
+
+ld -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 \
+   -T kernel/linker.ld "$BUILD_DIR/main.o" \
+   -o "$BUILD_DIR/kernel"
+
+# 4. Compile the standalone BIOS error executable
+
+gcc -g -O2 -pipe -Wall -Wextra -std=gnu11 \
+    -ffreestanding -fno-stack-protector -fno-stack-check \
+    -fno-lto -fno-PIC -mno-red-zone \
+    -mcmodel=kernel -m64 -march=x86-64 \
+    -c kernel/bioserr.c -o "$BUILD_DIR/bioserr.o"
+
+ld -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 \
+   -T kernel/linker.ld -e bioserr_main \
+   "$BUILD_DIR/bioserr.o" \
+   -o "$BUILD_DIR/bioserr"
+
+# 5. Prepare the ISO directory structure
+
+rm -rf "$ISO_ROOT"
+
+mkdir -p "$ISO_ROOT/boot/limine"
+mkdir -p "$ISO_ROOT/EFI/BOOT"
+
+cp "$BUILD_DIR/kernel" "$ISO_ROOT/boot/"
+cp "$BUILD_DIR/bioserr" "$ISO_ROOT/boot/"
+
+cp "boot/limine.conf" "$ISO_ROOT/boot/limine/"
+
+cp "$BOOT_DIR/limine-bios.sys" \
+   "$BOOT_DIR/limine-bios-cd.bin" \
+   "$BOOT_DIR/limine-uefi-cd.bin" \
+   "$ISO_ROOT/boot/limine/"
+
+cp "$BOOT_DIR/BOOTX64.EFI" "$ISO_ROOT/EFI/BOOT/"
+
+# 6. Build the hybrid BIOS/UEFI ISO
+
+xorriso -as mkisofs -R -r -J \
+        -b boot/limine/limine-bios-cd.bin \
+        -no-emul-boot -boot-load-size 4 -boot-info-table \
+        -hfsplus -apm-block-size 2048 \
+        --efi-boot boot/limine/limine-uefi-cd.bin \
+        -efi-boot-part --efi-boot-image \
+        --protective-msdos-label \
+        "$ISO_ROOT" -o "$ISO_OUT"
+
+# 7. Install BIOS bootloader
+
+"$BOOT_DIR/limine" bios-install "$ISO_OUT"
+
+echo
+echo "=================================="
+echo " TerrapinOS build complete"
+echo "=================================="
+echo " Normal kernel: $BUILD_DIR/kernel"
+echo " BIOS error:    $BUILD_DIR/bioserr"
+echo " ISO:           $ISO_OUT"
